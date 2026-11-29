@@ -81,8 +81,12 @@
   #speed.show:hover { opacity: 0.95; }
   #speed:focus-visible { outline: 1px dotted var(--dim); outline-offset: 4px; }
   #sub { left: 50%; bottom: calc(max(4.2vh, 28px, var(--frame-bottom, 0px) * 0.55) + env(safe-area-inset-bottom)); transform: translateX(-50%); width: min(92vw, 40em); text-align: center; font-size: clamp(1.05rem, 2.4vw, 1.45rem); font-style: italic; text-shadow: 0 0 6px #000, 0 0 2px #000; opacity: 0; transition-duration: 0.7s; }
-  #sub.show { opacity: 1; }
+  #sub.show { opacity: 1; transition-duration: 0.24s; }
   .btns { position: fixed; left: 50%; transform: translateX(-50%); white-space: nowrap; bottom: calc(max(10vh, 74px, var(--frame-bottom, 0px) * 0.55 + 46px) + env(safe-area-inset-bottom)); display: flex; gap: 1.2em; align-items: baseline; }
+  #sub.rules { font-style: normal; text-wrap: balance; }
+  #sub.rules.show { transition-duration: 0.2s; }
+  #sub.rules u { text-decoration-thickness: 0.06em; text-underline-offset: 0.14em; }
+  #sub.rules + .btns { bottom: calc(max(10vh, 100px, var(--frame-bottom, 0px) * 0.55 + 70px) + env(safe-area-inset-bottom)); }
   button { font: inherit; color: var(--ink); background: none; border: 0; padding: 0.55em 0.9em; cursor: pointer; opacity: 0; pointer-events: none; transition: opacity 0.5s ease; letter-spacing: 0.18em; }
   button.show { opacity: 1; pointer-events: auto; }
   #take { font-size: clamp(1.15rem, 2.6vw, 1.4rem); border-bottom: 1px solid rgba(236,233,226,0.5); padding-bottom: 0.25em; }
@@ -99,6 +103,7 @@
     #sub { left: calc(60px + env(safe-area-inset-left)); right: calc(60px + env(safe-area-inset-right)); width: auto; transform: none; bottom: calc(10px + env(safe-area-inset-bottom)); min-height: 40px; display: flex; align-items: center; justify-content: center; line-height: 1.25; }
     body:has(#speed.show) #sub { left: calc(104px + env(safe-area-inset-left)); right: calc(104px + env(safe-area-inset-right)); }
     .btns { bottom: calc(64px + env(safe-area-inset-bottom)); gap: 0.6em; }
+    #sub.rules + .btns { bottom: calc(112px + env(safe-area-inset-bottom)); }
     #take { font-size: 1.1rem; }
     #title .modes { flex-direction: column; align-items: center; gap: 0.5em; }
     #title .credit { left: calc(60px + env(safe-area-inset-left)); right: calc(60px + env(safe-area-inset-right)); width: auto; transform: none; bottom: calc(10px + env(safe-area-inset-bottom)); min-height: 40px; display: flex; align-items: center; justify-content: center; font-size: 0.95rem; line-height: 1.3; }

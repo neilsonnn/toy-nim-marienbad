@@ -457,7 +457,7 @@ function build() {
   director.still = params.has('still');
   ui.onConfirm = () => director.confirm();
   ui.onClear = () => director.clearSelection();
-  director.hideBoard(); // the opponent lays the first game out of the box
+  director.prepareOpening();
 
   if (params.has('gallery')) buildGallery();
   resize();
@@ -843,7 +843,11 @@ raf(() => {
       err.textContent = 'Something went wrong while building the scene.';
       return;
     }
-    if (!OPENING) ui.ready(() => { holding = false; touchOrbit.hidden = false; });
+    if (!OPENING) ui.ready(() => {
+      holding = false;
+      touchOrbit.hidden = false;
+      director.showOpeningRule();
+    });
     last = performance.now();
     raf(loop);
     if (params.has('camdebug')) setCamDebug(true);

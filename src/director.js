@@ -8,6 +8,8 @@ import { clamp, lerp, smoothstep, DEG, rand, rng, mulberry32, quatFromYZ } from 
 
 const UP = new THREE.Vector3(0, 1, 0);
 const WORDS = ['none', 'one', 'two', 'three', 'four', 'five', 'six', 'seven'];
+const OPENING_MATCHES_LEFT = 2;
+const OPENING_RULE = 'The player that takes the last match loses. Each turn, take one or many matches from any single row.';
 
 // Timing for a strike: a wind-up that eases into a harder, faster stroke without stopping
 // at the top. Speed is two overlapping humps (the lift, then the strike); the result maps a
@@ -63,6 +65,7 @@ export class Director {
     this.boxHeld = null;
     this.drawerOut = 0; // how much further than at rest the drawer is pulled out
     this.drawerTarget = 0;
+    this.openingGrip = null;
     this.installIdles();
   }
 
@@ -448,16 +451,10 @@ export class Director {
       if (b.t >= 1) this.boxSettle = null;
     } else return;
     this.box.updateMatrixWorld(true);
-  }
-  // every match back in the box (hidden), nothing on the table or in the piles
-  hideBoard() {
-    for (const p of Object.values(this.piles)) p.items = [];
-    for (const m of this.matches.list) {
-      m.state = 'box';
-      m.anim = null;
-      m.pile = null;
-      m.select = m.highlight = 0;
-      m.mesh.visible = false;
+    if (this.openingGrip) {
+      const { at, quat } = this.drawerReach();
+      this.oHand.wristForTcp(at, quat, this.openingGrip, this.oHand.wrist);
+      this.oHand.quat.copy(quat);
     }
   }
   // a point on the box (its own frame: x along it, toward the open drawer) in the world
@@ -465,21 +462,21 @@ export class Director {
     this.box.updateMatrixWorld(true);
     return new THREE.Vector3(x, y, z).applyMatrix4(this.box.matrixWorld);
   }
-  // His left hand takes up the matchbox between thumb and fingers and holds it out over the
-  // board beside his right, the open drawer turned toward it; the right draws the matches
-  // from the drawer a few at a time and lays out `slots`, far row first. Then the box goes
-  // back where it lay.
-  async layOutFromBox(slots = this.matches.slots()) {
-    const L = this.oSupport, R = this.oHand;
-    this.mode = 'intro';
-    this.oActive = R;
+  drawerReach() {
+    const x = (this.openingGrip ? 0.040 : 0.046) + this.drawerOut;
+    const y = this.openingGrip ? 0.022 : 0.029;
+    const at = this.boxPoint(x, y, 0);
+    const axis = new THREE.Vector3(1, 0, 0).applyQuaternion(this.box.quaternion).setY(0).normalize();
+    return { x, y, at, axis, quat: this.oHand.graspQuat(axis, axis.clone().negate(), 58 * DEG) };
+  }
+  matchboxGrip() {
     // The grip, built in the hand's own frame: thumb and fingers wrapped round the sleeve's
     // long sides near its closed end, the fingers pitched down and toward the drawer, the back
     // of the hand up. The box's grip point sits between thumb and finger pads, so it is always
     // held, never floating or palmed.
     const restQ = this.boxRest.quat, restP = this.boxRest.pos;
     const grip = POSES.boxGrip;
-    const loc = tcpLocal(L.side, grip);
+    const loc = tcpLocal(this.oSupport.side, grip);
     // the hand in the box's frame: palm over the top, knuckles along its length, fingers
     // pointing across it (away from him) and curling down its far side, thumb on the near side
     const Yh = new THREE.Vector3(0, -0.3, -1).normalize();
@@ -495,17 +492,6 @@ export class Director {
       const q = boxQ.clone().multiply(relQi);
       return { q, w: boxP.clone().sub(relP.clone().applyQuaternion(q)) };
     };
-    const atRest = handFor(restQ, restP);
-    const qG = atRest.q, wGrip = atRest.w;
-    const gripPt = G.clone().applyQuaternion(restQ).add(restP);
-    const wAbove = wGrip.clone();
-    wAbove.y += 0.05;
-    await L.moveTo({ wrist: wAbove, quat: qG, pose: POSES.boxOpen, poseWin: [0.1, 0.8] });
-    await L.moveTo({ wrist: wGrip, quat: qG, pose: POSES.boxOpen, dur: 0.24, arc: 0 });
-    await L.moveTo({ wrist: wGrip, quat: qG, pose: grip, dur: 0.14, arc: 0, poseWin: [0, 1] });
-    this.boxSettle = null;
-    this.boxHeld = { hand: L, relP, relQ, t: 0, p0: this.box.position.clone(), q0: this.box.quaternion.clone() };
-    this.foley.tick(0.3, this.pan(gripPt));
     // held out over the board beside his right hand: the drawer pushed further out and
     // turned toward it, tipped up a little
     const xb = new THREE.Vector3(-1, 0.16, -0.3).normalize();
@@ -513,51 +499,99 @@ export class Director {
     const yb = new THREE.Vector3().crossVectors(zb, xb);
     const qBoxHold = new THREE.Quaternion().setFromRotationMatrix(new THREE.Matrix4().makeBasis(xb, yb, zb));
     const hold = handFor(qBoxHold, new THREE.Vector3(0.08, TABLE_Y + 0.085, -0.235));
-    const qH = hold.q, wHold = hold.w;
+    const rest = handFor(restQ, restP);
+    const above = rest.w.clone();
+    above.y += 0.05;
+    const gripPoint = G.clone().applyQuaternion(restQ).add(restP);
+    return { grip, relP, relQ, hold, rest, above, gripPoint };
+  }
+
+  prepareOpening() {
+    if (this.still || this.debugLoop || this.debugPlayer) return;
+    for (const match of this.matches.list.slice(-OPENING_MATCHES_LEFT)) {
+      match.state = 'box';
+      match.mesh.visible = false;
+    }
+    const { grip, relP, relQ, hold } = this.matchboxGrip();
+    const hand = this.oSupport;
+    hand.wrist.copy(hold.w);
+    hand.quat.copy(hold.q);
+    hand.basePose.set(grip);
+    hand.planted = hand.plantTarget = 0;
+    this.boxHeld = { hand, relP, relQ, t: 1, p0: this.box.position.clone(), q0: this.box.quaternion.clone() };
     this.drawerTarget = 0.014;
-    await L.moveTo({ wrist: wHold, quat: qH, pose: grip, poseWin: [0, 1], speed: 1.15 });
+    this.openingGrip = lerpPose(POSES.reach, POSES.holdWide, 0.45);
+    this.oHand.basePose.set(this.openingGrip);
+    this.oHand.planted = this.oHand.plantTarget = 0;
+  }
+
+  // Draw matches with the right hand and lay them out, far row first.
+  async layOutFromBox(slots, onLaid) {
+    const L = this.oSupport, R = this.oHand;
+    this.mode = 'intro';
+    this.oActive = R;
+    const setup = this.matchboxGrip();
+    const { grip, relP, relQ, rest, hold, above, gripPoint } = setup;
+    if (!this.boxHeld) {
+      await L.moveTo({ wrist: above, quat: rest.q, pose: POSES.boxOpen, poseWin: [0.1, 0.8] });
+      await L.moveTo({ wrist: rest.w, quat: rest.q, pose: POSES.boxOpen, dur: 0.24, arc: 0 });
+      await L.moveTo({ wrist: rest.w, quat: rest.q, pose: grip, dur: 0.14, arc: 0, poseWin: [0, 1] });
+      this.boxSettle = null;
+      this.boxHeld = { hand: L, relP, relQ, t: 0, p0: this.box.position.clone(), q0: this.box.quaternion.clone() };
+      this.foley.tick(0.3, this.pan(gripPoint));
+      this.drawerTarget = 0.014;
+      await L.moveTo({ wrist: hold.w, quat: hold.q, pose: grip, poseWin: [0, 1], speed: 1.15 });
+    }
     // the rows, far to near
     const order = slots.slice().sort((s1, s2) => s1.row - s2.row || s1.col - s2.col);
     const inBox = () => this.matches.list.filter((m) => m.state === 'box');
     while (order.length && inBox().length) {
       const k = Math.min(4, order.length, inBox().length);
       const take = inBox().slice(0, k);
-      // fingers to the open end of the drawer, from beyond it (never into the box), the
-      // matches lifted out between them
-      const dx = 0.046 + this.drawerOut;
-      const at = this.boxPoint(dx, 0.029, 0);
-      const axis = new THREE.Vector3(1, 0, 0).applyQuaternion(this.box.quaternion).setY(0).normalize();
-      const q = R.graspQuat(axis, axis.clone().negate(), 58 * DEG);
-      await R.moveTo({ tcp: at.clone().setY(at.y + 0.03).addScaledVector(axis, 0.02), quat: q, pose: POSES.reach, poseWin: [0.05, 0.6] });
-      const at2 = this.boxPoint(dx, 0.029, 0);
-      await R.moveTo({ tcp: at2, quat: q, pose: POSES.reach, dur: 0.16, arc: 0 });
+      // The opening hand is already at the drawer. Later refills approach it from above.
+      const { x, y, at, axis, quat: q } = this.drawerReach();
+      if (!this.openingGrip) {
+        await R.moveTo({ tcp: at.clone().setY(at.y + 0.03).addScaledVector(axis, 0.02), quat: q, pose: POSES.reach, poseWin: [0.05, 0.6] });
+        await R.moveTo({ tcp: this.boxPoint(x, y, 0), quat: q, pose: POSES.reach, dur: 0.16, arc: 0 });
+      }
+      this.openingGrip = null;
+      const at2 = this.boxPoint(x, y, 0);
+      const pose = k > 1 ? POSES.holdWide : POSES.hold;
+      await R.moveTo({ tcp: at2, quat: q, pose, dur: 0.13, arc: 0, poseWin: [0, 1] });
       const mq = this.box.quaternion.clone().multiply(new THREE.Quaternion().setFromAxisAngle(UP, Math.PI / 2));
       take.forEach((m, i) => {
-        m.pos.copy(this.boxPoint(dx, 0.02, (i - (k - 1) / 2) * 0.0026));
+        m.pos.copy(this.boxPoint(x, 0.02, (i - (k - 1) / 2) * 0.0026));
         m.quat.copy(mq);
         m.mesh.visible = true;
         m.state = 'taken';
       });
-      await R.moveTo({ tcp: at2, quat: q, pose: k > 1 ? POSES.holdWide : POSES.hold, dur: 0.13, arc: 0, poseWin: [0, 1] });
       R.grab(take[0]);
       for (const m of take.slice(1)) R.grab(m, 0.3);
       this.foley.pick(this.pan(at2));
-      await R.moveTo({ tcp: at2.clone().setY(at2.y + 0.035), quat: q, pose: k > 1 ? POSES.holdWide : POSES.hold, dur: 0.2, arc: 0 });
+      await R.moveTo({ tcp: at2.clone().setY(at2.y + 0.035), quat: q, pose, dur: 0.2, arc: 0 });
       await this.placeHeld(R, order);
     }
-    // the box back where it lay, the drawer pushed half in again, then his hands to rest
+    const puttingBoxAway = this.putBoxAway(setup);
+    onLaid?.(puttingBoxAway);
+    await puttingBoxAway;
+    this.oActive = null;
+    if (this.mode === 'intro') this.mode = 'idle';
+  }
+
+  // Return the box to the table and let both hands settle.
+  async putBoxAway({ grip, rest, above, gripPoint }) {
+    const L = this.oSupport, R = this.oHand;
+    const { w: wGrip, q: qG } = rest;
     const back = R.moveTo({ wrist: R.restWrist, quat: R.restQuat, pose: R.restPose, plant: 1, poseWin: [0.3, 1], speed: 1.1 });
     this.drawerTarget = 0;
-    await L.moveTo({ wrist: wAbove, quat: qG, pose: grip, poseWin: [0, 1] });
+    await L.moveTo({ wrist: above, quat: qG, pose: grip, poseWin: [0, 1] });
     await L.moveTo({ wrist: wGrip.clone().setY(wGrip.y + 0.001), quat: qG, pose: grip, dur: 0.22, arc: 0 });
     this.boxHeld = null;
     this.boxSettle = { t: 0, p0: this.box.position.clone(), q0: this.box.quaternion.clone() };
-    this.foley.tap(0.35, this.pan(gripPt));
+    this.foley.tap(0.35, this.pan(gripPoint));
     await L.moveTo({ wrist: wGrip, quat: qG, pose: POSES.boxOpen, dur: 0.14, arc: 0, poseWin: [0, 1] });
-    await L.moveTo({ wrist: wAbove, quat: qG, pose: POSES.boxOpen, dur: 0.25, arc: 0 });
+    await L.moveTo({ wrist: above, quat: qG, pose: POSES.boxOpen, dur: 0.25, arc: 0 });
     await Promise.all([back, this.goRest(L)]);
-    this.oActive = null;
-    this.mode = 'idle';
   }
 
   // lay the matches a hand holds into the next slots of `order`, one by one
@@ -888,18 +922,29 @@ export class Director {
     if (on && this.mode === 'select' && this._confirm) this.autoPick();
   }
 
+  showOpeningRule(turn = this.starter) {
+    if (this.still || this.debugLoop || this.debugPlayer) return;
+    const prefix = this.twoPlayer ? `${this.who(turn)} (${turn === 'player' ? 'near' : 'far'} side): ` : '';
+    if (this.twoPlayer) this._told = true;
+    this.ui.say(prefix + OPENING_RULE, 0, { rules: true });
+  }
+
   // ---------------------------------------------------------------- the loop
   async run() {
     // ?still: no game at all (debug: drive the hands from the console)
     if (this.still) { this.showBoard(); this.mode = 'idle'; return; }
-    if (this.debugLoop || this.debugPlayer) this.showBoard();
-    // the opponent lays the first game out of the box
-    if (!this.debugLoop && !this.debugPlayer) await this.layOutFromBox();
-    await this.sched.wait(0.6);
-    if (this.debugLoop) return this.runDebugLoop();
-    if (this.debugPlayer) return this.runPlayerLoop();
+    if (this.debugLoop || this.debugPlayer) {
+      this.showBoard();
+      await this.sched.wait(0.6);
+      return this.debugLoop ? this.runDebugLoop() : this.runPlayerLoop();
+    }
+    let openingGame;
+    await this.layOutFromBox(this.matches.slots().slice(-OPENING_MATCHES_LEFT), puttingBoxAway => {
+      openingGame = this.playGame(puttingBoxAway);
+    });
     for (;;) {
-      await this.playGame();
+      await (openingGame ?? this.playGame());
+      openingGame = null;
       await this.sched.wait(1.6);
       // beaten three times running (any mode): "Non, c'est impossible" sweeps the table
       // clean. The count starts again once it has been offered, taken or not.
@@ -924,7 +969,7 @@ export class Director {
     for (const m of this.matches.list) m.mesh.visible = true;
   }
 
-  async playGame() {
+  async playGame(puttingBoxAway = null) {
     this.games++;
     let turn = this.starter;
     if (this.twoPlayer && !this._told) {
@@ -932,8 +977,10 @@ export class Director {
       this.ui.say('Player one plays this side, player two the man across the table.', 3.4);
       await this.sched.wait(3.6);
     }
-    this.ui.say(`${this.who(turn)} ${this.twoPlayer || turn === 'opponent' ? 'begins' : 'begin'}.`, 2.2);
-    await this.sched.wait(turn === 'player' || this.twoPlayer ? 0.4 : 1.6);
+    if (!puttingBoxAway) {
+      this.ui.say(`${this.who(turn)} ${this.twoPlayer || turn === 'opponent' ? 'begins' : 'begin'}.`, 2.2);
+      await this.sched.wait(turn === 'player' || this.twoPlayer ? 0.4 : 1.6);
+    }
     let first = true;
     for (;;) {
       const counts = this.matches.counts();
@@ -943,22 +990,23 @@ export class Director {
       if (human) {
         // a person chooses: the near player, or (two players) whichever side's turn it is
         const name = this.who(turn);
-        let prompt;
-        if (total === 1) prompt = this.twoPlayer ? `The last match is ${name.toLowerCase()}'s.` : 'The last match is yours.';
-        else if (this.games === 1 && first) prompt = this.twoPlayer ? `${name}: choose matches from a single row.` : 'Choose matches from a single row.';
-        else prompt = this.twoPlayer ? `${name}'s move.` : 'Your move.';
-        this.ui.say(prompt, total === 1 ? 2.5 : 0);
+        if (total === 1) this.ui.say(this.twoPlayer ? `The last match is ${name.toLowerCase()}'s.` : 'The last match is yours.', 2.5);
+        else if (this.games === 1 && first) this.showOpeningRule(turn);
+        else this.ui.say(this.twoPlayer ? `${name}'s move.` : 'Your move.');
         const list = await this.waitForPlayer(turn);
         this.setHover(null);
         this.ui.say('');
         if (!list) continue; // switched to one player: he takes this move himself
+        this.mode = turn === 'player' ? 'player-move' : 'opponent-move';
+        if (puttingBoxAway) {
+          await puttingBoxAway;
+          puttingBoxAway = null;
+        }
         if (turn === 'player') {
-          this.mode = 'player-move';
           this.pHand = this.choosePlayerHand(list.map((m) => m.pos));
           await this.takeTurn(this.pHand, list, this.pileFor(this.pHand));
           this.pHand = this.pHandL;
         } else {
-          this.mode = 'opponent-move';
           await this.takeTurn(this.oHand, list, this.piles.opponent);
         }
       } else {
