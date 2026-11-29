@@ -544,9 +544,6 @@ function applyOrbit() {
 canvas.addEventListener('contextmenu', (e) => e.preventDefault());
 // Touch navigation follows the midpoint for orbit and the finger spacing for zoom.
 const touches = new Map();
-const touchOrbit = document.getElementById('touch-orbit');
-touchOrbit.addEventListener('click', () => touchOrbit.setAttribute('aria-pressed', String(touchOrbit.getAttribute('aria-pressed') !== 'true')));
-const thumbOrbit = () => touchOrbit.getAttribute('aria-pressed') === 'true';
 let pinch = null;
 const touchSpan = () => { const [p, q] = [...touches.values()]; return Math.hypot(p.x - q.x, p.y - q.y); };
 const touchMid = () => { const [p, q] = [...touches.values()]; return { x: (p.x + q.x) / 2, y: (p.y + q.y) / 2 }; };
@@ -562,13 +559,8 @@ canvas.addEventListener('pointerdown', (e) => {
           director.setHover(null);
         }
         stroke = null;
-        if (orbit.drag && touches.has(orbit.drag.id)) orbit.drag = null;
         pinch = { span: touchSpan(), mid: touchMid() };
       }
-      return;
-    }
-    if (thumbOrbit()) {
-      orbit.drag = { id: e.pointerId, x: e.clientX, y: e.clientY };
       return;
     }
   }
@@ -600,7 +592,7 @@ canvas.addEventListener('pointermove', (e) => {
     orbit.drag.x = e.clientX; orbit.drag.y = e.clientY;
     // a full-width drag is a couple of times the whole range: a gentle wiggle
     if (e.shiftKey) nudgePan(-dx * PAN_PER_PX());
-    else nudgeOrbit(-dx * ORBIT_PER_PX(), (e.pointerType === 'touch' ? -dy : dy) * ORBIT_PER_PX());
+    else nudgeOrbit(-dx * ORBIT_PER_PX(), dy * ORBIT_PER_PX());
     return;
   }
   if (stroke && e.pointerId === stroke.id) {
@@ -626,10 +618,6 @@ const endPointer = (e) => {
   }
   if (touches.delete(e.pointerId) && pinch) {
     pinch = touches.size >= 2 ? { span: touchSpan(), mid: touchMid() } : null;
-    if (!pinch && touches.size === 1 && thumbOrbit()) {
-      const [id, point] = touches.entries().next().value;
-      orbit.drag = { id, ...point };
-    }
   }
 };
 canvas.addEventListener('pointerup', endPointer);
@@ -650,10 +638,10 @@ let gestureScale = 1;
 canvas.addEventListener('gesturestart', (e) => { e.preventDefault(); gestureScale = 1; });
 canvas.addEventListener('gesturechange', (e) => { e.preventDefault(); nudgeLens(Math.log(e.scale / gestureScale)); gestureScale = e.scale; });
 canvas.addEventListener('gestureend', (e) => e.preventDefault());
-canvas.addEventListener('dblclick', () => { if (!thumbOrbit()) director?.confirm(); });
+canvas.addEventListener('dblclick', () => director?.confirm());
 window.addEventListener('keydown', (e) => {
   if (!director) return;
-  if (e.key === 'Enter' && e.target !== touchOrbit) director.confirm();
+  if (e.key === 'Enter') director.confirm();
   if (e.key === 'Escape') director.clearSelection();
   // left / right arrows slide the camera sideways 1 cm a press (shift: 5 cm)
   if (e.key === 'ArrowLeft' || e.key === 'ArrowRight') nudgePan((e.key === 'ArrowLeft' ? -1 : 1) * (e.shiftKey ? 0.05 : 0.01));
@@ -845,7 +833,6 @@ raf(() => {
     }
     if (!OPENING) ui.ready(() => {
       holding = false;
-      touchOrbit.hidden = false;
       director.showOpeningRule();
     });
     last = performance.now();
