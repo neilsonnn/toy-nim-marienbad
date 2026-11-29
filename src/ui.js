@@ -7,6 +7,7 @@ export class UI {
       gear: document.getElementById('gear'),
       debug: document.getElementById('debug'),
       sub: document.getElementById('sub'),
+      subText: document.getElementById('sub-text'),
       take: document.getElementById('take'),
       clear: document.getElementById('clear'),
       protest: document.getElementById('protest'),
@@ -101,19 +102,19 @@ export class UI {
     }));
   }
   say(text, hold = 0, { rules = false } = {}) {
-    const s = this.el.sub;
+    const { sub: s, subText } = this.el;
     clearTimeout(this.subTimer);
-    const changed = s.textContent !== text || s.classList.contains('rules') !== rules;
+    const changed = subText.textContent !== text || s.classList.contains('rules') !== rules;
     s.classList.toggle('rules', rules);
     if (!text) { s.classList.remove('show'); return; }
     if (changed && rules) {
-      s.replaceChildren(...text.split(/\b(last match|row)\b/).map((part, i) => {
+      subText.replaceChildren(...text.split(/\b(last match|row)\b/).map((part, i) => {
         if (i % 2 === 0) return part;
         const word = document.createElement('u');
         word.textContent = part;
         return word;
       }));
-    } else if (changed) s.textContent = text;
+    } else if (changed) subText.textContent = text;
     s.classList.add('show');
     if (hold > 0) this.subTimer = setTimeout(() => s.classList.remove('show'), (hold * 1000) / this.pace);
   }
